@@ -1,0 +1,29 @@
+[project]
+name = "bilingual-pdf-translator"
+version = "0.1.0"
+description = "Editor-grade two-pass English-to-Traditional-Chinese PDF translator with layout preservation and bilingual output."
+requires-python = ">=3.12"
+readme = "README.md"
+
+dependencies = [
+  "anthropic>=0.40.0",
+  "babeldoc>=0.1.0",
+  "pymupdf>=1.24.0",
+  "reportlab>=4.0.0",
+  "python-docx>=1.1.0",
+  "pydantic>=2.6.0",
+  "pyyaml>=6.0.1",
+  "tenacity>=8.2.0",
+  "rich>=13.7.0",
+  "typer>=0.12.0",
+]
+
+[project.scripts]
+translate-pdf = "bilingual_pdf_translator.cli:app"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["bilingual_pdf_translator*"]
