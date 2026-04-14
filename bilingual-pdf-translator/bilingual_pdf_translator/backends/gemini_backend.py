@@ -15,7 +15,7 @@ from .base import LLMBackend, LLMResponse, TokenStats
 
 
 class GeminiBackend(LLMBackend):
-    def __init__(self, model: str = "gemini-2.0-flash",
+    def __init__(self, model: str = "gemini-2.5-flash",
                  client=None) -> None:
         self.model = model
         if client is None:

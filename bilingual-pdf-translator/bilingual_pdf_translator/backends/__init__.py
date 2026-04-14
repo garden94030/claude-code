@@ -40,7 +40,7 @@ def make_backend(provider: str, model: str | None = None) -> LLMBackend:
         return OpenAIBackend(model=model or "gpt-4o-mini")
     if provider in ("gemini", "google"):
         from .gemini_backend import GeminiBackend
-        return GeminiBackend(model=model or "gemini-2.0-flash")
+        return GeminiBackend(model=model or "gemini-2.5-flash")
     raise ValueError(f"unknown provider: {provider!r}")
 
 

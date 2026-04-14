@@ -78,7 +78,7 @@ translate-pdf path/to/input.pdf \
 | `--out-dir` / `-o` | `./out` | Where to write all artifacts. |
 | `--pages` | *all pages* | Page-range spec, e.g. `1-10` or `1-5,12,20-30`. |
 | `--provider` | `auto` | `openai` / `gemini` / `anthropic` / `auto` (env-detected). |
-| `--model` | backend default | OpenAI: `gpt-4o-mini`; Gemini: `gemini-2.0-flash`; Anthropic: `claude-sonnet-4-6`. |
+| `--model` | backend default | OpenAI: `gpt-4o-mini`; Gemini: `gemini-2.5-flash`; Anthropic: `claude-sonnet-4-6`. |
 | `--formats` | all three | Comma list: `bilingual_pdf,bilingual_docx,overlay_pdf`. |
 | `--glossary` | *(auto)* | Path to a YAML glossary to reuse / update across runs. |
 | `--auto-glossary/--no-auto-glossary` | on | Scan for terms and propose translations before Pass 1. |
