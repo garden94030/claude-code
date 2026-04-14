@@ -2,11 +2,13 @@
 name = "bilingual-pdf-translator"
 version = "0.1.0"
 description = "Editor-grade two-pass English-to-Traditional-Chinese PDF translator with layout preservation and bilingual output."
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 readme = "README.md"
 
 dependencies = [
   "anthropic>=0.40.0",
+  "openai>=1.40.0",
+  "google-genai>=1.0.0",
   "babeldoc>=0.1.0",
   "pymupdf>=1.24.0",
   "reportlab>=4.0.0",

@@ -1,8 +1,8 @@
 """Two-pass translator: literal pass + editorial pass.
 
-Both passes use prompt caching on their system block so the per-paragraph
-marginal cost is dominated by the short user content plus the translated
-output.
+Both passes push system prompts through the backend's prompt-caching path so
+the per-paragraph marginal cost is dominated by the short user content plus
+the translated output.
 
 Each pass batches multiple paragraphs into a single request, serialised with
 numeric tags so the response can be split reliably.
@@ -13,9 +13,7 @@ import re
 import time
 from dataclasses import dataclass
 
-import anthropic
-from tenacity import retry, stop_after_attempt, wait_exponential
-
+from .backends import LLMBackend
 from .classifier import classify_blocks
 from .models import Block, EditorialStyle, Glossary, RunReport, TranslatedBlock
 from .prompts import LITERAL_SYSTEM_PROMPT
@@ -53,7 +51,6 @@ def _parse_batch(raw: str, expected: int) -> list[str] | None:
 
 @dataclass
 class TranslatorConfig:
-    model: str = "claude-sonnet-4-6"
     max_tokens_per_call: int = 4096
     batch_size: int = 8
     target_lang_label: str = "繁體中文（臺灣）"
@@ -62,54 +59,18 @@ class TranslatorConfig:
 class Translator:
     def __init__(
         self,
+        backend: LLMBackend,
         config: TranslatorConfig | None = None,
-        *,
-        client: anthropic.Anthropic | None = None,
     ) -> None:
+        self.backend = backend
         self.config = config or TranslatorConfig()
-        self.client = client or anthropic.Anthropic()
-        self._token_stats = {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cache_read_tokens": 0,
-            "cache_creation_tokens": 0,
-        }
-
-    # ---------- low-level call with retry ----------
-
-    @retry(
-        stop=stop_after_attempt(4),
-        wait=wait_exponential(multiplier=2, min=2, max=30),
-        reraise=True,
-    )
-    def _call(self, *, system_blocks: list[dict], user: str) -> str:
-        msg = self.client.messages.create(
-            model=self.config.model,
-            max_tokens=self.config.max_tokens_per_call,
-            system=system_blocks,
-            messages=[{"role": "user", "content": user}],
-        )
-        u = msg.usage
-        self._token_stats["input_tokens"] += getattr(u, "input_tokens", 0) or 0
-        self._token_stats["output_tokens"] += getattr(u, "output_tokens", 0) or 0
-        self._token_stats["cache_read_tokens"] += getattr(u, "cache_read_input_tokens", 0) or 0
-        self._token_stats["cache_creation_tokens"] += getattr(u, "cache_creation_input_tokens", 0) or 0
-        return "".join(p.text for p in msg.content if getattr(p, "type", "") == "text")
 
     # ---------- pass 1: literal ----------
 
     def literal_pass(self, blocks: list[Block], *, glossary: Glossary) -> list[str]:
-        system_blocks = [
-            {
-                "type": "text",
-                "text": LITERAL_SYSTEM_PROMPT,
-                "cache_control": {"type": "ephemeral"},
-            },
-            {
-                "type": "text",
-                "text": "<glossary>\n" + glossary.as_prompt_block() + "\n</glossary>",
-                "cache_control": {"type": "ephemeral"},
-            },
+        system_segments = [
+            LITERAL_SYSTEM_PROMPT,
+            "<glossary>\n" + glossary.as_prompt_block() + "\n</glossary>",
         ]
         results: list[str] = [""] * len(blocks)
         bs = self.config.batch_size
@@ -120,16 +81,20 @@ class Translator:
                 "輸出也請沿用同樣的標籤包裹。\n\n"
                 + _format_batch([b.text for b in batch])
             )
-            raw = self._call(system_blocks=system_blocks, user=user)
-            parsed = _parse_batch(raw, len(batch))
+            resp = self.backend.complete(
+                system_segments=system_segments,
+                user=user,
+                max_tokens=self.config.max_tokens_per_call,
+            )
+            parsed = _parse_batch(resp.text, len(batch))
             if parsed is None:
-                # Fall back: translate one at a time for this batch.
                 for i, b in enumerate(batch):
-                    single = self._call(
-                        system_blocks=system_blocks,
+                    single = self.backend.complete(
+                        system_segments=system_segments,
                         user=f"請翻譯以下英文為繁體中文：\n\n{b.text}",
+                        max_tokens=self.config.max_tokens_per_call,
                     )
-                    results[start + i] = single.strip()
+                    results[start + i] = single.text.strip()
             else:
                 for i, zh in enumerate(parsed):
                     results[start + i] = zh
@@ -146,23 +111,14 @@ class Translator:
         glossary: Glossary,
     ) -> list[str]:
         out: list[str] = [""] * len(blocks)
-        # Group indices by style so we reuse the style system prompt's cache.
         by_style: dict[EditorialStyle, list[int]] = {}
         for i, s in enumerate(styles):
             by_style.setdefault(s, []).append(i)
 
         for style, idxs in by_style.items():
-            system_blocks = [
-                {
-                    "type": "text",
-                    "text": build_editorial_system(style),
-                    "cache_control": {"type": "ephemeral"},
-                },
-                {
-                    "type": "text",
-                    "text": "<glossary>\n" + glossary.as_prompt_block() + "\n</glossary>",
-                    "cache_control": {"type": "ephemeral"},
-                },
+            system_segments = [
+                build_editorial_system(style),
+                "<glossary>\n" + glossary.as_prompt_block() + "\n</glossary>",
             ]
             bs = self.config.batch_size
             for start in range(0, len(idxs), bs):
@@ -177,10 +133,13 @@ class Translator:
                     "每段以 <<<Pn>>>...<<<ENDn>>> 標籤包覆，請沿用相同標籤輸出。\n\n"
                     + _format_batch(pairs)
                 )
-                raw = self._call(system_blocks=system_blocks, user=user)
-                parsed = _parse_batch(raw, len(sub))
+                resp = self.backend.complete(
+                    system_segments=system_segments,
+                    user=user,
+                    max_tokens=self.config.max_tokens_per_call,
+                )
+                parsed = _parse_batch(resp.text, len(sub))
                 if parsed is None:
-                    # Fall back to literal for this sub-batch.
                     for j, i in enumerate(sub):
                         out[i] = literal_zh[i]
                 else:
@@ -199,8 +158,7 @@ class Translator:
     ) -> tuple[list[TranslatedBlock], RunReport]:
         t0 = time.time()
         if styles is None:
-            styles = classify_blocks(blocks, anthropic_client=self.client,
-                                     model=self.config.model)
+            styles = classify_blocks(blocks, backend=self.backend)
         literal = self.literal_pass(blocks, glossary=glossary)
         editorial = self.editorial_pass(blocks, literal, styles, glossary=glossary)
 
@@ -218,16 +176,17 @@ class Translator:
         for s in styles:
             dist[s.value] = dist.get(s.value, 0) + 1
 
+        stats = self.backend.stats
         report = RunReport(
             input_pdf="",
             pages=max((b.page for b in blocks), default=0),
             blocks=len(blocks),
-            model=self.config.model,
+            model=self.backend.model,
             style_distribution=dist,
-            input_tokens=self._token_stats["input_tokens"],
-            output_tokens=self._token_stats["output_tokens"],
-            cache_read_tokens=self._token_stats["cache_read_tokens"],
-            cache_creation_tokens=self._token_stats["cache_creation_tokens"],
+            input_tokens=stats.input_tokens,
+            output_tokens=stats.output_tokens,
+            cache_read_tokens=stats.cache_read_tokens,
+            cache_creation_tokens=stats.cache_creation_tokens,
             wall_seconds=time.time() - t0,
         )
         return tbs, report

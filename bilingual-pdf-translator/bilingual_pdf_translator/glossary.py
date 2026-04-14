@@ -1,14 +1,4 @@
-"""Glossary auto-extraction and persistence.
-
-Given the raw extracted blocks, we:
-
-1. Scan for candidate terms (capitalised multi-word NEs, all-caps acronyms,
-   weapon-model tokens like ``F-16V``, ``A2/AD``).
-2. Rank by frequency and hand the top-K to Claude for a one-shot glossary
-   proposal.
-3. Emit a YAML file that the user can edit by hand; subsequent runs load it
-   back via ``load_glossary``.
-"""
+"""Glossary auto-extraction and persistence."""
 from __future__ import annotations
 
 import json
@@ -18,11 +8,12 @@ from pathlib import Path
 
 import yaml
 
+from .backends import LLMBackend
 from .models import Block, Glossary, GlossaryEntry
 
 
 _ACRONYM_RE = re.compile(r"\b([A-Z]{2,}(?:/[A-Z0-9]+)?)\b")
-_MODEL_RE = re.compile(r"\b([A-Z]+-?\d+[A-Z]?)\b")          # F-16V, MQ-9, Type-055
+_MODEL_RE = re.compile(r"\b([A-Z]+-?\d+[A-Z]?)\b")
 _PROPER_RE = re.compile(r"\b([A-Z][a-z]+(?: [A-Z][a-z]+){1,3})\b")
 
 
@@ -35,19 +26,13 @@ def extract_candidates(blocks: list[Block], top_k: int = 80) -> list[str]:
             counter[m.group(1)] += 1
         for m in _PROPER_RE.finditer(b.text):
             counter[m.group(1)] += 1
-    # Drop trivial common-English capitalised words.
     stop = {"The", "This", "That", "These", "Those", "United", "New", "According"}
     filtered = [(t, c) for t, c in counter.items() if t not in stop and c >= 2]
     filtered.sort(key=lambda x: (-x[1], x[0]))
     return [t for t, _ in filtered[:top_k]]
 
 
-def propose_glossary(
-    candidates: list[str],
-    *,
-    anthropic_client,
-    model: str,
-) -> Glossary:
+def propose_glossary(candidates: list[str], *, backend: LLMBackend) -> Glossary:
     if not candidates:
         return Glossary()
     system = (
@@ -60,14 +45,8 @@ def propose_glossary(
         "Return only the JSON array — no prose."
     )
     user = "\n".join(f"- {c}" for c in candidates)
-    msg = anthropic_client.messages.create(
-        model=model,
-        max_tokens=4096,
-        system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        messages=[{"role": "user", "content": user}],
-    )
-    raw = "".join(p.text for p in msg.content if getattr(p, "type", "") == "text")
-    raw = re.sub(r"```(?:json)?|```", "", raw).strip()
+    resp = backend.complete(system_segments=[system], user=user, max_tokens=4096)
+    raw = re.sub(r"```(?:json)?|```", "", resp.text).strip()
     try:
         arr = json.loads(raw)
     except json.JSONDecodeError:
