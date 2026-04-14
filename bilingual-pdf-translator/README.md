@@ -29,10 +29,22 @@ Plus `<name>.glossary.yaml` (auto-extracted, user-editable) and
 
 ## Install
 
+Core install (lightweight — uses PyMuPDF extractor, works on Python 3.11 / 3.12):
+
 ```bash
 cd bilingual-pdf-translator
 pip install -e .
 ```
+
+Optional: add BabelDOC for its layout-aware extractor (heavy ML deps —
+`onnxruntime`, `opencv`, `scikit-image`; not yet available for Python 3.13t):
+
+```bash
+pip install -e ".[babeldoc]"
+```
+
+Without BabelDOC installed, always pass `--no-babeldoc` on the CLI (or the
+code will just fall back silently).
 
 Then set **one** of the following (auto-detection order is OpenAI → Gemini → Anthropic):
 

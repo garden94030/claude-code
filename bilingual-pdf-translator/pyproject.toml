@@ -9,7 +9,6 @@ dependencies = [
   "anthropic>=0.40.0",
   "openai>=1.40.0",
   "google-genai>=1.0.0",
-  "babeldoc>=0.1.0",
   "pymupdf>=1.24.0",
   "reportlab>=4.0.0",
   "python-docx>=1.1.0",
@@ -19,6 +18,12 @@ dependencies = [
   "rich>=13.7.0",
   "typer>=0.12.0",
 ]
+
+[project.optional-dependencies]
+# BabelDOC pulls heavy ML deps (onnxruntime, opencv, scikit-image).  Only
+# install if you actually want its layout extractor; otherwise run with
+# --no-babeldoc and the PyMuPDF extractor covers most documents.
+babeldoc = ["babeldoc>=0.1.0"]
 
 [project.scripts]
 translate-pdf = "bilingual_pdf_translator.cli:app"
